@@ -1,0 +1,7 @@
+date,type,category,amount,memo,tags
+2024-01-03,expense,rent,150000,1월 월세,
+2024-01-12,expense,transport,20000,교통카드 충전,
+2024-01-14,income,salary,3000000,1월 급여,
+2024-01-15,expense,food,15000,점심,meal
+2024-01-20,expense,food,30000,"저녁, 회식","meal,team"
+2024-13-01,expense,food,5000,잘못된 날짜 (건너뜀 확인용),
