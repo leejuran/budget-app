@@ -3,7 +3,7 @@
 코디세이 과제: Python 표준 라이브러리만으로 만드는 콘솔 가계부입니다.
 제너레이터 스트리밍, 데코레이터, 타입 힌트, 모듈 분리를 적용합니다.
 
-> 진행 상황: 7단계 완료. 10개 명령이 모두 동작합니다.
+> 진행 상황: 8단계 완료 (예외 상황 점검). 10개 명령이 모두 동작합니다.
 
 테스트 실행: `python -m unittest -v`
 
@@ -30,6 +30,7 @@ python -m unittest -v                 # 테스트 실행
 | `transactions.jsonl` | `{"id": "TX-000001", "type": "expense", "date": "2024-01-15", "amount": 15000, "category": "food", "memo": "점심", "tags": ["meal"]}` |
 | `categories.jsonl` | `{"name": "food"}` |
 | `budgets.jsonl` | `{"month": "2024-01", "amount": 500000}` |
+| `meta.jsonl` | `{"last_tx_id": 12}` (마지막 발급 번호: 삭제한 거래의 id를 다시 쓰지 않기 위함) |
 | `app.log` | 명령 실행 시간과 오류 기록 (데코레이터가 남김) |
 
 ## 주요 명령 예시
@@ -81,6 +82,16 @@ $ python -m budget_app export -out export.csv -month 2024-01
 $ python -m budget_app import -from import.csv
 [완료] imported=4, skipped=0
 ```
+
+## 스트리밍 처리 효과 (실측)
+
+거래 30만 건(38.4MB) 파일로 측정한 결과입니다.
+
+| 방법 | 최대 메모리 |
+|---|---|
+| 전부 리스트로 읽고 정렬 | 167.0 MB |
+| 제너레이터 + `heapq.nlargest` (`list -limit 10`) | 0.1 MB |
+| 제너레이터 (`summary`) | 0.0 MB |
 
 ## 종료 코드
 

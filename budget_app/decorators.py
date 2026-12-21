@@ -56,6 +56,13 @@ def handle_errors(func: Callable[P, int]) -> Callable[P, int]:
         except PermissionError as e:
             print_error(f"파일에 접근할 권한이 없습니다: {e.filename}", "다른 프로그램(엑셀 등)이 파일을 열고 있는지 확인하세요.")
             return EXIT_ERROR
+        except IsADirectoryError as e:
+            print_error(f"파일이 아니라 폴더입니다: {e.filename}", "폴더 안의 파일 이름까지 적어 주세요. 예: -out data/export.csv")
+            return EXIT_ERROR
+        except OSError as e:  # 디스크 가득 참, 잘못된 경로 등 파일 시스템 문제
+            print_error(f"파일을 읽거나 쓰지 못했습니다: {e.filename or ''} ({e.strerror})", "경로와 디스크 공간을 확인하세요.")
+            logger.warning("%s 파일 오류: %s", func.__name__, e)
+            return EXIT_ERROR
         except Exception as e:  # 마지막 안전망: 사용자에게 스택트레이스를 보이지 않는다
             print_error(f"예상하지 못한 오류가 발생했습니다 ({type(e).__name__}).", "data 폴더의 app.log에 자세한 내용이 남아 있습니다.")
             logger.exception("%s 예상하지 못한 오류", func.__name__)  # 자세한 내용은 로그 파일에만

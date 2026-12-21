@@ -107,6 +107,9 @@ class BudgetService:
         self.budgets = BudgetStore(data_dir)
         # 처음 실행이라 카테고리가 비어 있으면 기본 카테고리를 만든다(안 A).
         self.created_default_categories = self.categories.ensure_defaults()
+        # 저장 파일 3개가 처음부터 보이도록 빈 파일을 만들어 둔다.
+        for path in (self.transactions.path, self.budgets.path):
+            path.touch(exist_ok=True)
 
     # ------------------------------------------------------------------ 거래
     def require_category(self, name: str) -> str:

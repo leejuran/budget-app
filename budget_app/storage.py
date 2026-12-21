@@ -36,6 +36,7 @@ DEFAULT_DATA_DIR = Path("./data")
 TRANSACTIONS_FILE = "transactions.jsonl"
 CATEGORIES_FILE = "categories.jsonl"
 BUDGETS_FILE = "budgets.jsonl"
+META_FILE = "meta.jsonl"  # 마지막으로 발급한 거래 번호 (삭제 후에도 id를 다시 쓰지 않기 위해)
 
 
 class StorageError(AppError):
@@ -106,6 +107,7 @@ class TransactionRepository:
 
     def __init__(self, data_dir: Path) -> None:
         self.path = data_dir / TRANSACTIONS_FILE
+        self.meta_path = data_dir / META_FILE
 
     def iter_all(self) -> Iterator[Transaction]:
         """거래를 파일에 적힌 순서대로 하나씩 내보낸다(스트리밍)."""
@@ -118,10 +120,18 @@ class TransactionRepository:
                     "파일을 직접 고쳤다면 형식을 확인하세요. " + getattr(e, "hint", ""),
                 ) from None
 
+    def _last_issued(self) -> int:
+        """meta.jsonl에 기록된 마지막 발급 번호 (없으면 0)."""
+        return max((int(r.get("last_tx_id", 0)) for r in iter_jsonl(self.meta_path)), default=0)
+
     def next_id(self) -> str:
-        """지금까지 쓴 가장 큰 번호 + 1. 파일을 한 줄씩 훑으며 최댓값만 기억한다."""
-        biggest = max((tx_id_number(tx.id) for tx in self.iter_all()), default=0)
-        return format_tx_id(biggest + 1)
+        """한 번도 쓰지 않은 다음 번호.
+
+        파일 속 가장 큰 번호와 meta에 기록된 마지막 발급 번호 중 큰 쪽 + 1.
+        그래서 가장 최근 거래를 삭제해도 그 id는 다시 쓰이지 않는다.
+        """
+        in_file = max((tx_id_number(tx.id) for tx in self.iter_all()), default=0)
+        return format_tx_id(max(in_file, self._last_issued()) + 1)
 
     def get(self, tx_id: str) -> Transaction | None:
         """id로 거래 1건을 찾는다. 찾으면 바로 멈춘다."""
@@ -132,6 +142,9 @@ class TransactionRepository:
 
     def add(self, tx: Transaction) -> None:
         append_jsonl(self.path, tx.to_dict())
+        number = tx_id_number(tx.id)
+        if number > self._last_issued():
+            rewrite_jsonl(self.meta_path, [{"last_tx_id": number}])
 
     def update(self, tx_id: str, change: Callable[[Transaction], Transaction]) -> Transaction | None:
         """id가 같은 거래에 change를 적용해 파일을 안전하게 다시 쓴다.

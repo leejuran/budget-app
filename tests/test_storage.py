@@ -42,6 +42,12 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(self.repo.get("TX-000002").memo, "memo2")
         self.assertIsNone(self.repo.get("TX-999999"))
 
+    def test_id_not_reused_after_delete(self):
+        self.repo.add(make_tx(1))
+        self.repo.add(make_tx(2))
+        self.repo.delete("TX-000002")
+        self.assertEqual(self.repo.next_id(), "TX-000003")
+
     def test_update_and_delete(self):
         for n in (1, 2, 3):
             self.repo.add(make_tx(n))

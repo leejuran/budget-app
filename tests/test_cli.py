@@ -58,6 +58,24 @@ class CliTest(unittest.TestCase):
         self.assertIn("- food", out)
         self.assertTrue((Path(self.dir) / "categories.jsonl").exists())
 
+    def test_option_error_in_korean(self):
+        err = io.StringIO()
+        with self.assertRaises(SystemExit) as ctx, redirect_stderr(err):
+            main(["-data-dir", self.dir, "list", "-limit", "abc"])
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("[오류]", err.getvalue())
+        self.assertIn("[힌트]", err.getvalue())
+
+    def test_directory_path_is_user_error(self):
+        code, _, err = self.cmd("export", "-out", self.dir, "-month", "2024-01")
+        self.assertEqual(code, 1)
+        self.assertIn("폴더입니다", err)
+
+    def test_three_files_created(self):
+        self.cmd("category", "list")
+        names = {p.name for p in Path(self.dir).iterdir()}
+        self.assertTrue({"transactions.jsonl", "categories.jsonl", "budgets.jsonl"} <= names)
+
     def test_help_exits_zero(self):
         with self.assertRaises(SystemExit) as ctx, redirect_stdout(io.StringIO()):
             main(["list", "-help"])

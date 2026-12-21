@@ -234,6 +234,21 @@ HANDLERS: dict[str, Callable[[BudgetService, argparse.Namespace], int]] = {
 # 명령어 정의 (argparse)
 # ===========================================================================
 
+class KoreanArgumentParser(argparse.ArgumentParser):
+    """옵션 형식 오류도 '[오류] 원인 + [힌트]' 형식으로 안내한다 (종료 코드 2)."""
+
+    def error(self, message: str):  # type: ignore[override]
+        message = (
+            message.replace("argument ", "옵션 ")
+            .replace("the following arguments are required", "필수 옵션이 빠졌습니다")
+            .replace("invalid int value", "숫자가 아닙니다")
+            .replace("invalid choice", "없는 값입니다")
+            .replace("unrecognized arguments", "알 수 없는 옵션입니다")
+            .replace("choose from", "가능한 값")
+        )
+        self.exit(2, f"[오류] {message}\n[힌트] 사용 방법: {self.prog} -help\n")
+
+
 def _opt(parser: argparse.ArgumentParser, name: str, **kwargs) -> None:
     """`-name`과 `--name`을 같은 옵션으로 등록한다."""
     parser.add_argument(f"-{name}", f"--{name}", **kwargs)
@@ -252,14 +267,14 @@ def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     _opt(common, "data-dir", dest="data_dir", default=argparse.SUPPRESS, help="저장 폴더 (기본: ./data)")
 
-    parser = argparse.ArgumentParser(
+    parser = KoreanArgumentParser(
         prog="python -m budget_app",
         description="파일 기반 콘솔 가계부",
         add_help=False,
         parents=[common],
     )
     parser.add_argument("-h", "-help", "--help", action="help", help="사용 방법 보기")
-    sub = parser.add_subparsers(dest="command", metavar="<command>")
+    sub = parser.add_subparsers(dest="command", metavar="<command>", parser_class=KoreanArgumentParser)
 
     _new_parser(sub, "add", common)
 
