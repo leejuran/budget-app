@@ -4,7 +4,7 @@
 수입/지출 추가·수정·삭제, 검색, 월별 요약, 카테고리 관리, 예산 초과 경고, CSV 가져오기/내보내기를 제공하며,
 제너레이터 스트리밍, 데코레이터, 타입 힌트, 모듈 분리를 적용했습니다.
 
-- Python 3.10 이상 (3.10, 3.13에서 테스트 40개 통과 확인)
+- Python 3.10 이상 (3.10, 3.13에서 테스트 46개 통과 확인)
 - 외부 라이브러리 없음 (`pip install` 불필요)
 
 ## 목차
@@ -17,8 +17,9 @@
 6. [설계 결정 (고정)](#설계-결정-고정)
 7. [구조: 계층별 책임](#구조-계층별-책임)
 8. [오류 처리와 종료 코드](#오류-처리와-종료-코드)
-9. [과제 목표 답변](#과제-목표-답변)
-10. [요구사항 점검표](#요구사항-점검표)
+9. [보너스 과제](#보너스-과제)
+10. [과제 목표 답변](#과제-목표-답변)
+11. [요구사항 점검표](#요구사항-점검표)
 
 ## 실행 방법
 
@@ -28,7 +29,7 @@ cd budget-app
 
 python -m budget_app -help            # 전체 명령 보기
 python -m budget_app list -help       # 명령별 사용 방법 보기
-python -m unittest -v                 # 테스트 실행 (40개)
+python -m unittest -v                 # 테스트 실행 (46개)
 ```
 
 - Windows에서 `python`이 안 되면 `py`로 바꿔 실행하세요. 예: `py -m budget_app -help`
@@ -72,6 +73,8 @@ $ python -m budget_app summary -month 2024-01 -top 3
 | `categories.jsonl` | 카테고리 | `{"name": "food"}` |
 | `budgets.jsonl` | 월 예산 | `{"month": "2024-01", "amount": 500000}` |
 | `meta.jsonl` | 마지막 발급 id 번호 | `{"last_tx_id": 12}` |
+| `recurring.jsonl` | 반복 내역 규칙 (보너스) | `{"id": "RC-001", "name": "월급", "type": "income", "category": "salary", "amount": 3000000, "day": 25, "memo": ""}` |
+| `backups/<시각>/` | 백업 폴더 (보너스) | `backups/20241221-150102/transactions.jsonl` ... |
 | `app.log` | 명령 실행 시간과 오류 기록 | `2026-12-21 14:08:43 INFO cmd_list 실행 0.000초` |
 
 JSONL을 고른 이유: 한 줄이 거래 하나라서 **한 줄씩 읽는 스트리밍**과 **끝에 한 줄 덧붙이기**가 자연스럽고, 메모에 쉼표가 들어가도 칸이 헷갈리지 않습니다.
@@ -180,7 +183,7 @@ budget_app/
 ├── models.py      # [모델]   데이터 모양(dataclass)과 입력 검증
 ├── decorators.py  # 공통 관심사: 오류 처리, 실행 시간 기록
 └── formatters.py  # 출력 표 정렬 (한글 폭 계산)
-tests/             # unittest 40개
+tests/             # unittest 46개
 examples/          # 시연용 CSV
 ```
 
@@ -202,6 +205,66 @@ examples/          # 시연용 CSV
 | 2 | 명령어/옵션 형식 오류 (예: `-limit abc`, 필수 옵션 누락) |
 | 3 | 예상하지 못한 오류 (화면에는 짧은 안내만, 자세한 내용은 `data/app.log`) |
 | 130 | Ctrl+C로 중단 |
+
+## 보너스 과제
+
+4가지 모두 구현했습니다.
+
+### 1. 백업 (`backup`)
+
+```text
+$ python -m budget_app backup
+[백업 완료] data/backups/20241221-150102
+
+$ python -m budget_app backup -list
+- 20241221-150102
+
+$ python -m budget_app backup -restore 20241221-150102
+[복구 완료] 20241221-150102 시점으로 되돌렸습니다.
+[안내] 되돌리기 직전 상태도 20241221-150530 에 백업해 두었습니다.
+```
+
+- 저장 파일을 시각이 붙은 폴더(`data/backups/YYYYMMDD-HHMMSS/`)에 복사합니다. 같은 초에 두 번 만들면 `-2`가 붙습니다.
+- 되돌리기 전에 현재 상태를 **자동으로 한 번 더 백업**해서, 잘못 되돌려도 다시 되돌릴 수 있습니다.
+- 되돌릴 때도 파일마다 임시 파일 + `os.replace`로 교체합니다.
+- 백업 이름은 목록에 있는 것만 받습니다 (`../` 같은 경로 차단).
+- 되돌린 뒤에도 백업 이후에 발급한 id는 다시 쓰지 않습니다.
+
+### 2. 반복 내역 (`recurring`)
+
+```text
+$ python -m budget_app recurring add -name 월급 -type income -category salary -amount 3000000 -day 25
+[저장 완료] RC-001 월급: 매달 25일 income 3,000,000원
+$ python -m budget_app recurring add -name 월세 -type expense -category rent -amount 500000 -day 31 -memo "원룸 월세"
+[저장 완료] RC-002 월세: 매달 31일 expense 500,000원
+
+$ python -m budget_app recurring apply -month 2024-02
+  [생성] TX-000001 2024-02-25 salary 3,000,000원 (월급)
+  [생성] TX-000002 2024-02-29 rent 500,000원 (원룸 월세)
+[완료] created=2, skipped=0, failed=0
+
+$ python -m budget_app recurring apply -month 2024-02      # 두 번 실행해도 중복 생성 없음
+  [건너뜀] RC-001 월급: 2024-02에 이미 만들었습니다.
+  [건너뜀] RC-002 월세: 2024-02에 이미 만들었습니다.
+[완료] created=0, skipped=2, failed=0
+
+$ python -m budget_app recurring list
+$ python -m budget_app recurring remove -id RC-002
+```
+
+- **규칙 기반 생성**: `day=31`이면 2월은 28일(윤년 29일), 4월은 30일처럼 그 달의 마지막 날로 맞춥니다.
+- **중복 방지**: 만든 거래에 `recurring:RC-001` 태그를 붙이고, 같은 달에 이 태그가 이미 있으면 건너뜁니다.
+- **예외 처리**: 1~31이 아닌 날, 없는 카테고리, 규칙이 없는데 apply, 규칙 등록 후 카테고리가 삭제된 경우(그 규칙만 `[실패]`로 알리고 나머지는 계속)
+
+### 3. 출력 포맷 테이블 정렬
+
+외부 라이브러리 없이 `formatters.py`에서 칸을 맞춥니다. 한글은 콘솔에서 두 칸을 차지하므로
+`unicodedata.east_asian_width`로 화면 폭을 계산하고, 금액은 오른쪽 정렬 + 천 단위 쉼표로 표시합니다.
+
+### 4. 저장 원자성 강화
+
+update/delete/카테고리 삭제/예산 변경/복구는 모두 임시 파일에 쓴 뒤 `os.replace`로 교체합니다 (`storage.py` `rewrite_jsonl`).
+테스트에서 쓰는 도중 일부러 오류를 내도 원본이 그대로이고 임시 파일도 남지 않는 것을 확인했습니다.
 
 ## 과제 목표 답변
 
@@ -270,6 +333,7 @@ def handle_errors(func: Callable[P, int]) -> Callable[P, int]:     # decorators.
 | 요구사항 | 상태 | 위치 |
 |---|---|---|
 | 10개 기능 (add/list/search/summary/budget/category/update/delete/import/export) | ✅ | `cli.py`, `services.py` |
+| 테스트 | ✅ 46개 | `tests/` |
 | 모든 명령 `-help` | ✅ | `cli.py` |
 | 옵션 `-` 표기 (`--`도 허용) | ✅ | `cli.py` `_opt` |
 | add 대화형 입력, 틀리면 재입력 | ✅ | `cli.py` `ask` |
@@ -289,5 +353,7 @@ def handle_errors(func: Callable[P, int]) -> Callable[P, int]:     # decorators.
 | 스택트레이스 금지, 원인 + 힌트, 오류 시 종료 코드 ≠ 0 | ✅ | `decorators.py` |
 | 모듈 3개 이상 | ✅ (7개) | `budget_app/` |
 | 표준 라이브러리만, Python 3.10+ | ✅ | |
+| 보너스: 백업 (타임스탬프, 복구) | ✅ | `storage.py` `BackupManager` |
+| 보너스: 반복 내역 (규칙 기반 생성, 중복 방지) | ✅ | `models.py` `RecurringRule`, `services.py` `apply_recurring` |
 | 보너스: 표 정렬 출력 | ✅ | `formatters.py` |
-| 보너스: 저장 원자성 강화 (임시 파일 + rename) | ✅ | `storage.py` |
+| 보너스: 저장 원자성 강화 (임시 파일 + rename) | ✅ | `storage.py` `rewrite_jsonl` |

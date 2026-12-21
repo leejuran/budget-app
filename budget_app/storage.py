@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 from collections.abc import Callable, Iterable, Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,7 @@ from budget_app.models import (
     DEFAULT_CATEGORIES,
     AppError,
     Budget,
+    RecurringRule,
     Transaction,
     ValidationError,
     format_tx_id,
@@ -36,6 +39,7 @@ DEFAULT_DATA_DIR = Path("./data")
 TRANSACTIONS_FILE = "transactions.jsonl"
 CATEGORIES_FILE = "categories.jsonl"
 BUDGETS_FILE = "budgets.jsonl"
+RECURRING_FILE = "recurring.jsonl"  # 보너스: 반복 내역 규칙
 META_FILE = "meta.jsonl"  # 마지막으로 발급한 거래 번호 (삭제 후에도 id를 다시 쓰지 않기 위해)
 
 
@@ -230,3 +234,87 @@ class BudgetStore:
         others.append(budget)
         others.sort(key=lambda b: b.month)
         rewrite_jsonl(self.path, (b.to_dict() for b in others))
+
+
+# ---------------------------------------------------------------------------
+# 반복 내역 저장소 (보너스)
+# ---------------------------------------------------------------------------
+
+class RecurringStore:
+    """recurring.jsonl을 다루는 저장소. 한 줄 = 반복 규칙 하나."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.path = data_dir / RECURRING_FILE
+
+    def iter_all(self) -> Iterator[RecurringRule]:
+        for record in iter_jsonl(self.path):
+            yield RecurringRule.from_dict(record)
+
+    def next_id(self) -> str:
+        biggest = max((int(r.id.split("-")[1]) for r in self.iter_all()), default=0)
+        return f"RC-{biggest + 1:03d}"
+
+    def add(self, rule: RecurringRule) -> None:
+        append_jsonl(self.path, rule.to_dict())
+
+    def remove(self, rule_id: str) -> bool:
+        if not any(r.id == rule_id for r in self.iter_all()):
+            return False
+        rewrite_jsonl(self.path, (r.to_dict() for r in self.iter_all() if r.id != rule_id))
+        return True
+
+
+# ---------------------------------------------------------------------------
+# 백업 (보너스): data 폴더의 저장 파일을 시각이 붙은 폴더로 복사한다.
+# ---------------------------------------------------------------------------
+
+BACKUP_DIR_NAME = "backups"
+BACKUP_FILES: tuple[str, ...] = (TRANSACTIONS_FILE, CATEGORIES_FILE, BUDGETS_FILE, META_FILE, RECURRING_FILE)
+
+
+class BackupManager:
+    """data/backups/<YYYYMMDD-HHMMSS>/ 에 저장 파일을 복사하고, 그 백업으로 되돌린다."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
+        self.root = data_dir / BACKUP_DIR_NAME
+
+    def create(self, now: datetime | None = None) -> Path:
+        stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
+        target = self.root / stamp
+        n = 1
+        while target.exists():  # 같은 초에 두 번 만들면 -2, -3 ...
+            n += 1
+            target = self.root / f"{stamp}-{n}"
+        target.mkdir(parents=True)
+        for name in BACKUP_FILES:
+            src = self.data_dir / name
+            if src.exists():
+                shutil.copy2(src, target / name)
+        return target
+
+    def list(self) -> list[Path]:
+        """최근 백업이 먼저 오도록 정렬한다."""
+        if not self.root.exists():
+            return []
+        return sorted((p for p in self.root.iterdir() if p.is_dir()), key=lambda p: p.name, reverse=True)
+
+    def restore(self, name: str) -> Path:
+        """백업으로 되돌린다. 되돌리기 직전 상태도 자동으로 백업해 둔다(되돌리기의 되돌리기)."""
+        if name not in {p.name for p in self.list()}:  # 목록에 있는 이름만 허용 (../ 같은 경로 차단)
+            raise StorageError(f"없는 백업입니다: {name}", "backup -list로 백업 이름을 확인하세요.")
+        source = self.root / name
+        issued_before = TransactionRepository(self.data_dir)._last_issued()
+        safety = self.create()
+        for file in BACKUP_FILES:
+            src = source / file
+            dst = self.data_dir / file
+            if src.exists():
+                rewrite_jsonl(dst, iter_jsonl(src))  # 파일마다 원자적으로 교체
+            elif dst.exists():
+                rewrite_jsonl(dst, [])  # 백업 당시에 없던 파일은 비운다
+        # 백업 이후에 발급한 id도 다시 쓰지 않도록 마지막 발급 번호는 줄이지 않는다.
+        repo = TransactionRepository(self.data_dir)
+        if issued_before > repo._last_issued():
+            rewrite_jsonl(repo.meta_path, [{"last_tx_id": issued_before}])
+        return safety

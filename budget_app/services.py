@@ -18,6 +18,7 @@ from typing import Any
 from budget_app.models import (
     AppError,
     Budget,
+    RecurringRule,
     Transaction,
     ValidationError,
     parse_amount,
@@ -28,7 +29,7 @@ from budget_app.models import (
     parse_type,
     tx_id_number,
 )
-from budget_app.storage import BudgetStore, CategoryStore, TransactionRepository
+from budget_app.storage import BackupManager, BudgetStore, CategoryStore, RecurringStore, TransactionRepository
 
 CSV_COLUMNS: tuple[str, ...] = ("date", "type", "category", "amount", "memo", "tags")
 
@@ -97,6 +98,14 @@ class ImportResult:
     errors: list[str] = field(default_factory=list)
 
 
+@dataclass
+class RecurringResult:
+    month: str
+    created: list[Transaction] = field(default_factory=list)
+    skipped: list[RecurringRule] = field(default_factory=list)
+    failed: list[tuple[RecurringRule, str]] = field(default_factory=list)
+
+
 class BudgetService:
     """가계부 기능 모음. 저장소 3개를 묶어서 사용한다."""
 
@@ -105,6 +114,8 @@ class BudgetService:
         self.transactions = TransactionRepository(data_dir)
         self.categories = CategoryStore(data_dir)
         self.budgets = BudgetStore(data_dir)
+        self.recurring = RecurringStore(data_dir)
+        self.backups = BackupManager(data_dir)
         # 처음 실행이라 카테고리가 비어 있으면 기본 카테고리를 만든다(안 A).
         self.created_default_categories = self.categories.ensure_defaults()
         # 저장 파일 3개가 처음부터 보이도록 빈 파일을 만들어 둔다.
@@ -299,6 +310,63 @@ class BudgetService:
                     result.skipped += 1
                     result.errors.append(f"{line_no}번째 줄: {e.message}")
         return result
+
+    # ------------------------------------------------------------------ 반복 내역 (보너스)
+    def add_recurring(self, *, name: str, type: str, category: str, amount: str | int, day: str | int, memo: str = "") -> RecurringRule:
+        rule = RecurringRule(
+            id=self.recurring.next_id(),
+            name=name,
+            type=type,
+            category=self.require_category(category),
+            amount=amount,
+            day=day,
+            memo=memo,
+        )
+        self.recurring.add(rule)
+        return rule
+
+    def list_recurring(self) -> list[RecurringRule]:
+        return list(self.recurring.iter_all())
+
+    def remove_recurring(self, rule_id: str) -> None:
+        if not self.recurring.remove(rule_id.strip().upper()):
+            raise AppError(f"없는 반복 내역입니다: {rule_id}", "recurring list로 id를 확인하세요.")
+
+    def apply_recurring(self, month: str) -> RecurringResult:
+        """반복 규칙으로 그 달 거래를 만든다. 이미 만든 규칙은 건너뛴다(두 번 실행해도 안전)."""
+        month = parse_month(month)
+        rules = self.list_recurring()
+        if not rules:
+            raise AppError("등록된 반복 내역이 없습니다.", "예: recurring add -name 월급 -type income -category salary -amount 3000000 -day 25")
+        done = {tag for tx in self.transactions.iter_all() if tx.month == month for tag in tx.tags if tag.startswith("recurring:")}
+        result = RecurringResult(month=month)
+        for rule in rules:
+            if rule.tag in done:
+                result.skipped.append(rule)
+                continue
+            if not self.categories.exists(rule.category):
+                result.failed.append((rule, f"카테고리 '{rule.category}'가 삭제되어 만들 수 없습니다."))
+                continue
+            tx = self.add_transaction(
+                date=rule.date_in(month),
+                type=rule.type,
+                category=rule.category,
+                amount=rule.amount,
+                memo=rule.memo or rule.name,
+                tags=[rule.tag],
+            )
+            result.created.append(tx)
+        return result
+
+    # ------------------------------------------------------------------ 백업 (보너스)
+    def backup(self) -> Path:
+        return self.backups.create()
+
+    def list_backups(self) -> list[Path]:
+        return self.backups.list()
+
+    def restore(self, name: str) -> Path:
+        return self.backups.restore(name)
 
 
 def month_filter(month: str) -> SearchFilter:

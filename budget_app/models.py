@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import calendar
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import date
@@ -186,3 +187,55 @@ def tx_id_number(tx_id: str) -> int:
         return int(tx_id.split("-", 1)[1])
     except (IndexError, ValueError):
         return 0
+
+
+@dataclass
+class RecurringRule:
+    """반복 내역 규칙 (보너스). 예: 매달 25일 월급, 매달 1일 월세.
+
+    day가 그 달의 마지막 날보다 크면(예: 31일인데 2월) 그 달의 마지막 날에 만든다.
+    """
+
+    id: str
+    name: str
+    type: str
+    category: str
+    amount: int
+    day: int
+    memo: str = ""
+
+    def __post_init__(self) -> None:
+        self.name = self.name.strip()
+        if not self.name:
+            raise ValidationError("반복 내역 이름이 비어 있습니다.", "예: -name 월급")
+        self.type = parse_type(self.type)
+        self.category = parse_category_name(self.category)
+        self.amount = parse_amount(self.amount)
+        self.day = parse_day(self.day)
+        self.memo = (self.memo or "").strip()
+
+    def date_in(self, month: str) -> str:
+        """'2024-02'에서 이 규칙이 생성될 날짜. day=31이면 2024-02-29."""
+        year, mon = int(month[:4]), int(month[5:])
+        last_day = calendar.monthrange(year, mon)[1]
+        return f"{month}-{min(self.day, last_day):02d}"
+
+    @property
+    def tag(self) -> str:
+        """이 규칙으로 만든 거래에 붙는 표식. 같은 달에 두 번 만들지 않는 데 쓴다."""
+        return f"recurring:{self.id}"
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> RecurringRule:
+        return cls(**{k: data[k] for k in ("id", "name", "type", "category", "amount", "day")}, memo=data.get("memo", ""))
+
+
+def parse_day(text: str | int) -> int:
+    """1~31 사이의 날(일)인지 확인한다."""
+    raw = str(text).strip()
+    if not raw.isdigit() or not 1 <= int(raw) <= 31:
+        raise ValidationError(f"날(일)은 1~31 사이 숫자여야 합니다: {text}", "예: -day 25 (31로 하면 짧은 달은 마지막 날에 생성)")
+    return int(raw)

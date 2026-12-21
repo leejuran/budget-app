@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from budget_app.decorators import EXIT_OK, handle_errors, timed
-from budget_app.formatters import format_transactions, won
+from budget_app.formatters import format_table, format_transactions, won
 from budget_app.models import (
     ValidationError,
     parse_amount,
@@ -33,6 +33,8 @@ COMMANDS: dict[str, str] = {
     "delete": "거래 삭제",
     "import": "CSV에서 거래 가져오기",
     "export": "거래를 CSV로 내보내기",
+    "recurring": "[보너스] 반복 내역 관리 (add/list/remove/apply)",
+    "backup": "[보너스] 저장 파일 백업 / 백업 목록 / 백업으로 되돌리기",
 }
 
 
@@ -216,6 +218,65 @@ def cmd_export(svc: BudgetService, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+@handle_errors
+@timed
+def cmd_recurring(svc: BudgetService, args: argparse.Namespace) -> int:
+    if args.action == "list":
+        rules = svc.list_recurring()
+        if not rules:
+            print("등록된 반복 내역이 없습니다.")
+            return EXIT_OK
+        rows = [(r.id, r.name, r.type, r.category, won(r.amount), f"매달 {r.day}일", r.memo) for r in rules]
+        print(format_table(("id", "name", "type", "category", "amount", "when", "memo"), rows, right=(4,)))
+    elif args.action == "add":
+        missing = [o for o in ("name", "type", "category", "amount", "day") if getattr(args, o) is None]
+        if missing:
+            raise ValidationError(
+                "필수 옵션이 빠졌습니다: " + ", ".join("-" + m for m in missing),
+                "예: recurring add -name 월급 -type income -category salary -amount 3000000 -day 25",
+            )
+        rule = svc.add_recurring(
+            name=args.name, type=args.type, category=args.category, amount=args.amount, day=args.day, memo=args.memo or ""
+        )
+        print(f"[저장 완료] {rule.id} {rule.name}: 매달 {rule.day}일 {rule.type} {won(rule.amount)}원")
+    elif args.action == "remove":
+        if not args.id:
+            raise ValidationError("삭제할 반복 내역 id가 필요합니다.", "예: recurring remove -id RC-001")
+        svc.remove_recurring(args.id)
+        print(f"[삭제 완료] {args.id.upper()} (이미 만들어진 거래는 그대로 남습니다)")
+    else:  # apply
+        if not args.month:
+            raise ValidationError("어느 달에 만들지 -month가 필요합니다.", "예: recurring apply -month 2024-02")
+        result = svc.apply_recurring(args.month)
+        for tx in result.created:
+            print(f"  [생성] {tx.id} {tx.date} {tx.category} {won(tx.amount)}원 ({tx.memo})")
+        for rule in result.skipped:
+            print(f"  [건너뜀] {rule.id} {rule.name}: {result.month}에 이미 만들었습니다.")
+        for rule, reason in result.failed:
+            print(f"  [실패] {rule.id} {rule.name}: {reason}")
+        print(f"[완료] created={len(result.created)}, skipped={len(result.skipped)}, failed={len(result.failed)}")
+    return EXIT_OK
+
+
+@handle_errors
+@timed
+def cmd_backup(svc: BudgetService, args: argparse.Namespace) -> int:
+    if args.restore:
+        safety = svc.restore(args.restore)
+        print(f"[복구 완료] {args.restore} 시점으로 되돌렸습니다.")
+        print(f"[안내] 되돌리기 직전 상태도 {safety.name} 에 백업해 두었습니다.")
+    elif args.list:
+        backups = svc.list_backups()
+        if not backups:
+            print("백업이 없습니다. 'backup'으로 만들어 보세요.")
+        for path in backups:
+            print(f"- {path.name}")
+    else:
+        path = svc.backup()
+        print(f"[백업 완료] {path}")
+    return EXIT_OK
+
+
 HANDLERS: dict[str, Callable[[BudgetService, argparse.Namespace], int]] = {
     "add": cmd_add,
     "list": cmd_list,
@@ -227,6 +288,8 @@ HANDLERS: dict[str, Callable[[BudgetService, argparse.Namespace], int]] = {
     "delete": cmd_delete,
     "import": cmd_import,
     "export": cmd_export,
+    "recurring": cmd_recurring,
+    "backup": cmd_backup,
 }
 
 
@@ -323,6 +386,21 @@ def build_parser() -> argparse.ArgumentParser:
     _opt(p, "month", metavar="YYYY-MM", help="대상 달")
     _opt(p, "from", dest="date_from", metavar="YYYY-MM-DD", help="시작 날짜")
     _opt(p, "to", dest="date_to", metavar="YYYY-MM-DD", help="끝 날짜")
+
+    p = _new_parser(sub, "recurring", common)
+    p.add_argument("action", choices=["add", "list", "remove", "apply"], help="add/list/remove/apply")
+    _opt(p, "name", help="이름 (add)")
+    _opt(p, "type", help="income/expense (add)")
+    _opt(p, "category", help="카테고리 (add)")
+    _opt(p, "amount", help="금액 (add)")
+    _opt(p, "day", help="매달 며칠 (1~31, add)")
+    _opt(p, "memo", help="메모 (add, 선택)")
+    _opt(p, "id", help="반복 내역 id (remove)")
+    _opt(p, "month", metavar="YYYY-MM", help="거래를 만들 달 (apply)")
+
+    p = _new_parser(sub, "backup", common)
+    _opt(p, "list", action="store_true", help="백업 목록 보기")
+    _opt(p, "restore", metavar="NAME", help="이 백업으로 되돌리기 (예: 20241221-150102)")
 
     return parser
 
