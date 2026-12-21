@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# 가계부 실행 데이터 (개인 데이터라 올리지 않음)
+data/
