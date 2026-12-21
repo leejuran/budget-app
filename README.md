@@ -3,7 +3,7 @@
 코디세이 과제: Python 표준 라이브러리만으로 만드는 콘솔 가계부입니다.
 제너레이터 스트리밍, 데코레이터, 타입 힌트, 모듈 분리를 적용합니다.
 
-> 진행 상황: 6단계 (데코레이터: 오류 처리, 실행 시간 기록). 기능은 단계별로 채워 갑니다.
+> 진행 상황: 7단계 완료. 10개 명령이 모두 동작합니다.. 기능은 단계별로 채워 갑니다.
 
 테스트 실행: `python -m unittest -v`
 
@@ -14,9 +14,83 @@ Python 3.10 이상이 필요하며, 따로 설치할 라이브러리는 없습�
 ```bash
 python -m budget_app -help            # 전체 명령 보기
 python -m budget_app list -help       # 명령별 사용 방법 보기
+python -m unittest -v                 # 테스트 실행
 ```
 
 옵션은 `-limit`처럼 `-` 하나로 씁니다. `--limit`도 똑같이 동작합니다.
+저장 폴더를 바꾸려면 `-data-dir <폴더>`를 붙입니다 (명령 앞뒤 어디든 가능).
+
+## 저장 파일 위치와 형식
+
+- 위치: 기본 `./data/` (처음 실행할 때 자동으로 만들고 기본 카테고리를 등록합니다)
+- 형식: JSONL (UTF-8, 한 줄에 JSON 객체 하나)
+
+| 파일 | 한 줄 예시 |
+|---|---|
+| `transactions.jsonl` | `{"id": "TX-000001", "type": "expense", "date": "2024-01-15", "amount": 15000, "category": "food", "memo": "점심", "tags": ["meal"]}` |
+| `categories.jsonl` | `{"name": "food"}` |
+| `budgets.jsonl` | `{"month": "2024-01", "amount": 500000}` |
+| `app.log` | 명령 실행 시간과 오류 기록 (데코레이터가 남김) |
+
+## 주요 명령 예시
+
+```text
+$ python -m budget_app add
+날짜(YYYY-MM-DD): 2024-13-40
+[오류] 존재하지 않는 날짜입니다: 2024-13-40
+[힌트] 월은 01~12, 일은 그 달의 마지막 날까지 입력하세요.
+날짜(YYYY-MM-DD): 2024-01-15
+타입(income/expense): expense
+카테고리: food
+금액(양수): 15000
+메모(선택): 점심
+태그(쉼표로 구분, 없으면 엔터): meal
+[저장 완료] id=TX-000001
+
+$ python -m budget_app list -limit 3
+id        | date       | type    | category |    amount | memo | tags
+----------+------------+---------+----------+-----------+------+-----
+TX-000001 | 2024-01-15 | expense | food     |    15,000 | 점심 | meal
+TX-000002 | 2024-01-14 | income  | salary   | 3,000,000 |      |
+
+$ python -m budget_app search -category food -from 2024-01-01 -to 2024-01-31 -q 점심
+$ python -m budget_app budget set -month 2024-01 -amount 500000
+[저장 완료] 2024-01 예산 500,000원
+
+$ python -m budget_app summary -month 2024-01 -top 3
+[2024-01 요약]
+총 수입: 3,000,000원
+총 지출: 215,000원
+잔액: 2,785,000원
+예산: 500,000원 (사용률 43.0%)
+
+지출 TOP 3
+1) rent 150,000원
+2) food 45,000원
+3) transport 20,000원
+
+$ python -m budget_app category add cafe        # 이름을 생략하면 대화형으로 물어봄
+$ python -m budget_app category remove food
+[오류] 'food' 카테고리를 쓰는 거래가 2건 있어 삭제할 수 없습니다.
+[힌트] 먼저 해당 거래를 update -id <id> -category <다른 카테고리>로 옮기세요. 찾기: search -category food
+
+$ python -m budget_app update -id TX-000001 -amount 18000 -memo "점심(수정)"
+$ python -m budget_app delete -id TX-000001
+$ python -m budget_app export -out export.csv -month 2024-01
+[완료] export.csv (4 records)
+$ python -m budget_app import -from import.csv
+[완료] imported=4, skipped=0
+```
+
+## 종료 코드
+
+| 코드 | 의미 |
+|---|---|
+| 0 | 정상 종료 |
+| 1 | 사용자가 고칠 수 있는 오류 (잘못된 입력, 없는 id 등) |
+| 2 | 명령어/옵션 형식 오류 (argparse) |
+| 3 | 예상하지 못한 오류 (자세한 내용은 `data/app.log`) |
+| 130 | Ctrl+C로 중단 |
 
 ## 설계 결정 (고정)
 

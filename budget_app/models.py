@@ -59,6 +59,8 @@ def parse_month(text: str) -> str:
 def parse_amount(text: str | int) -> int:
     """양의 정수 금액인지 확인한다. '15,000'처럼 쉼표가 있어도 받는다."""
     raw = str(text).strip().replace(",", "")
+    if raw.startswith("-") and raw[1:].isdigit():
+        raise ValidationError("금액은 0보다 커야 합니다.", "수입/지출 구분은 금액 부호가 아니라 type으로 합니다.")
     if not raw.isdigit():
         raise ValidationError(f"금액은 숫자로 입력해야 합니다: {text}", "예: 15000 (원 단위, 소수점 없이)")
     amount = int(raw)
